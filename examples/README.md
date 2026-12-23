@@ -24,6 +24,20 @@
    follows the arrival and departure delays configured for that helper.
 4. Set the Android text-to-speech language to Czech and keep media volume
    audible. The blueprint uses [Companion App text-to-speech notifications](https://companion.home-assistant.io/docs/notifications/notifications-basic/#text-to-speech-notifications).
+5. To escalate to parents, enter their two phones under **Parent mobile
+   notifications and Wi-Fi helpers**, with each phone's own Wi-Fi helper:
+
+   ```yaml
+   notify.mobile_app_parent_one: input_boolean.parent_one_home_wifi
+   notify.mobile_app_parent_two: input_boolean.parent_two_home_wifi
+   ```
+
+   The two parent delays default to 30 minutes. For opening, humidity must
+   stay above the opening threshold for that long with the window closed.
+   For closing, the window must have been open for that long and humidity
+   must be below the closing threshold when the alert is sent. Each parent
+   receives the reminder once per window episode. If a parent is away, the
+   automation checks again while the episode is active.
 
 With the defaults, humidity must stay above 60% for 20 minutes with the
 window closed. If humidity is already below 50% when the window opens, the
@@ -31,7 +45,8 @@ closing reminder starts immediately. Otherwise it starts when humidity falls
 below 50% with the window open. Each active reminder repeats once a minute until
 the requested window change. Each send requires an outdoor temperature
 below 18 °C and that phone's Wi-Fi presence. Restarting Home Assistant or
-reloading automations restarts any pending humidity interval.
+reloading automations resets pending humidity timing and the record of which
+parents received the current reminder.
 
 ## Visitors mode
 

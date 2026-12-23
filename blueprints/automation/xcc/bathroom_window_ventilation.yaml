@@ -81,6 +81,37 @@ blueprint:
         An individual Deco device_tracker entity is also accepted.
       selector:
         object:
+    parent_phones:
+      name: Parent mobile notifications and Wi-Fi helpers
+      description: >-
+        Map each parent's notify.mobile_app_* action to that phone's own
+        Wi-Fi helper for text and speech on Android. A notify entity also
+        works for text. Leave empty to disable escalation.
+      default: {}
+      selector:
+        object:
+    parent_open_minutes:
+      name: Time before asking parents to open the window
+      description: Continuous time above the opening humidity threshold with the window closed.
+      default: 30
+      selector:
+        number:
+          min: 1
+          max: 1440
+          step: 1
+          unit_of_measurement: min
+          mode: box
+    parent_close_minutes:
+      name: Time before asking parents to close the window
+      description: Time the window must stay open before parents can be notified if humidity is below the closing threshold.
+      default: 30
+      selector:
+        number:
+          min: 1
+          max: 1440
+          step: 1
+          unit_of_measurement: min
+          mode: box
 
 mode: restart
 
@@ -106,9 +137,14 @@ variables:
   humidity_sensor: !input bathroom_humidity
   window_sensor: !input bathroom_window
   open_threshold: !input open_humidity
+  close_threshold: !input close_humidity
+  humidity_minutes: !input humidity_minutes
+  parent_open_minutes: !input parent_open_minutes
+  parent_close_minutes: !input parent_close_minutes
   outdoor_sensor: !input outdoor_temperature
   temperature_limit: !input outdoor_limit
   phones: !input phones
+  parent_phones: !input parent_phones
 
 conditions:
   - alias: Window changed or no reminder is running
@@ -145,43 +181,72 @@ conditions:
 actions:
   - variables:
       pending_window_state: "{{ states(window_sensor) }}"
+      opening_reminder: "{{ pending_window_state == 'off' }}"
+      window_changed_at: "{{ as_timestamp(states[window_sensor].last_changed) }}"
+      high_since: 0
+      next_regular_reminder: 0
+      next_parent_check: 0
+      notified_parents: []
+      parent_targets: "{{ parent_phones.items() | map('list') | list if parent_phones is mapping else [] }}"
       prompt: >-
-        {{ 'Prosím otevřte okno v koupelně' if pending_window_state == 'off'
+        {{ 'Prosím otevřte okno v koupelně' if opening_reminder
            else 'Prosím zavřete okno v koupelně' }}
-  - if:
-      - condition: template
-        value_template: "{{ pending_window_state == 'off' }}"
-    then:
-      # End qualification immediately if humidity drops or the window opens.
-      - wait_template: >-
-          {% set humidity = states(humidity_sensor) | float(none) %}
-          {{ humidity is none or not (humidity > open_threshold)
-             or not is_state(window_sensor, 'off') }}
-        timeout:
-          minutes: !input humidity_minutes
-      - condition: template
-        value_template: "{{ not wait.completed }}"
-      - condition: numeric_state
-        entity_id: !input bathroom_humidity
-        above: !input open_humidity
 
   - repeat:
       while:
         - condition: template
-          value_template: "{{ is_state(window_sensor, pending_window_state) }}"
+          value_template: >-
+            {{ is_state(window_sensor, pending_window_state)
+               and as_timestamp(states[window_sensor].last_changed) == window_changed_at }}
       sequence:
+        - variables:
+            checked_at: "{{ as_timestamp(now()) }}"
+            humidity_matches: >-
+              {% set humidity = states(humidity_sensor) | float(none) %}
+              {{ humidity is not none and
+                 (humidity > open_threshold if opening_reminder else humidity < close_threshold) }}
+            high_since: >-
+              {{ (high_since or checked_at) if opening_reminder and humidity_matches else 0 }}
+            regular_due_at: >-
+              {% if next_regular_reminder or not opening_reminder %}
+                {{ next_regular_reminder or checked_at }}
+              {% else %}
+                {{ high_since + humidity_minutes * 60 if high_since else 0 }}
+              {% endif %}
+            pending_parents: "{{ parent_targets | rejectattr(0, 'in', notified_parents) | list }}"
+            parent_due_at: >-
+              {% if pending_parents and humidity_matches %}
+                {% set eligible_at = high_since + parent_open_minutes * 60 if opening_reminder
+                    else window_changed_at + parent_close_minutes * 60 %}
+                {{ [eligible_at, next_parent_check] | max }}
+              {% else %}
+                {{ 0 }}
+              {% endif %}
+            regular_due: "{{ 0 < regular_due_at <= checked_at }}"
+            parent_due: "{{ 0 < parent_due_at <= checked_at }}"
+            next_regular_reminder: "{{ checked_at + 60 if regular_due else next_regular_reminder }}"
+            next_parent_check: "{{ checked_at + 60 if parent_due else next_parent_check }}"
+            reminder_targets: >-
+              {% set regular = phones.items() | map('list') | list if regular_due and phones is mapping else [] %}
+              {% set parents = pending_parents if parent_due else [] %}
+              {{ (regular + parents) | unique(attribute=0) | list }}
         - repeat:
-            for_each: "{{ phones.items() | map('list') | list if phones is mapping else [] }}"
+            for_each: "{{ reminder_targets }}"
             sequence:
               - variables:
                   notify_target: "{{ repeat.item[0] }}"
                   wifi_entity: "{{ repeat.item[1] }}"
+                  parent_delivery: "{{ parent_due and repeat.item in pending_parents }}"
               - if:
                   - condition: template
                     value_template: >-
                       {% set temperature = states(outdoor_sensor) | float(none) %}
+                      {% set humidity = states(humidity_sensor) | float(none) %}
+                      {% set matches = humidity is not none and
+                          (humidity > open_threshold if opening_reminder else humidity < close_threshold) %}
                       {{ temperature is not none and temperature < temperature_limit
                          and is_state(window_sensor, pending_window_state)
+                         and (not parent_delivery or matches)
                          and notify_target is string and wifi_entity is string
                          and notify_target.startswith('notify.')
                          and ((wifi_entity.startswith('input_boolean.') and is_state(wifi_entity, 'on'))
@@ -213,12 +278,24 @@ actions:
                           entity_id: "{{ notify_target }}"
                         data:
                           message: "{{ prompt }}"
-        # Wake as soon as the contact changes, otherwise retry in one minute.
-        - wait_template: "{{ not is_state(window_sensor, pending_window_state) }}"
+                  - if:
+                      - condition: template
+                        value_template: "{{ parent_delivery }}"
+                    then:
+                      - variables:
+                          notified_parents: "{{ notified_parents + [notify_target] }}"
+        # Wake on threshold crossings so a humidity dip resets the continuous timer.
+        - wait_template: >-
+            {% set humidity = states(humidity_sensor) | float(none) %}
+            {% set matches = humidity is not none and
+                (humidity > open_threshold if opening_reminder else humidity < close_threshold) %}
+            {{ not is_state(window_sensor, pending_window_state)
+               or as_timestamp(states[window_sensor].last_changed) != window_changed_at
+               or matches != humidity_matches }}
           timeout:
-            minutes: 1
-        - if:
-            - condition: template
-              value_template: "{{ wait.completed }}"
-          then:
-            - stop: The window contact state changed.
+            seconds: >-
+              {% set deadlines = [
+                  next_regular_reminder if regular_due else regular_due_at,
+                  next_parent_check if parent_due else parent_due_at
+              ] | select('gt', 0) | list %}
+              {{ [0.1, (deadlines | min) - as_timestamp(now())] | max if deadlines else 60 }}
