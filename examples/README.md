@@ -9,8 +9,10 @@
    Reload automations if the blueprint is missing.
 2. Select your IKEA humidity and window contact entities and an outdoor
    temperature sensor that reports in Celsius.
-3. Under **Android notification actions and Wi-Fi helpers**, pair each phone's
-   Companion App notification action with its own Wi-Fi presence entity:
+3. Under **Mobile notifications and Wi-Fi helpers**, pair each phone's
+   notification target with its own Wi-Fi presence entity. A
+   `notify.mobile_app_*` action sends both text and speech on Android.
+   A `notify` entity sends text.
 
    ```yaml
    notify.mobile_app_pixel: input_boolean.pixel_home_wifi

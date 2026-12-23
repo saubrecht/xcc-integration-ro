@@ -1,8 +1,8 @@
 blueprint:
   name: Bathroom window ventilation reminders
   description: >-
-    Use a bathroom humidity sensor and a window contact sensor to give spoken
-    Czech reminders on Android phones. Only phones confirmed on home Wi-Fi
+    Use a bathroom humidity sensor and a window contact sensor to send Czech
+    text reminders and speak them on Android phones. Only phones confirmed on home Wi-Fi
     receive reminders, and only while it is colder than the outdoor limit.
   domain: automation
   homeassistant:
@@ -71,10 +71,12 @@ blueprint:
           unit_of_measurement: "%"
           mode: box
     phones:
-      name: Android notification actions and Wi-Fi helpers
+      name: Mobile notifications and Wi-Fi helpers
       description: >-
-        Enter a YAML mapping with one notify.mobile_app_* action per phone
-        and that phone's input_boolean Wi-Fi helper as its value.
+        Enter a YAML mapping with one notification target per phone and that
+        phone's input_boolean Wi-Fi helper as its value. Use a
+        notify.mobile_app_* action for text and Android speech, or a notify
+        entity for text.
         For example, notify.mobile_app_pixel: input_boolean.pixel_home_wifi.
         An individual Deco device_tracker entity is also accepted.
       selector:
@@ -172,7 +174,7 @@ actions:
             for_each: "{{ phones.items() | map('list') | list if phones is mapping else [] }}"
             sequence:
               - variables:
-                  notify_action: "{{ repeat.item[0] }}"
+                  notify_target: "{{ repeat.item[0] }}"
                   wifi_entity: "{{ repeat.item[1] }}"
               - if:
                   - condition: template
@@ -180,19 +182,37 @@ actions:
                       {% set temperature = states(outdoor_sensor) | float(none) %}
                       {{ temperature is not none and temperature < temperature_limit
                          and is_state(window_sensor, pending_window_state)
-                         and notify_action is string and wifi_entity is string
-                         and notify_action.startswith('notify.mobile_app_')
+                         and notify_target is string and wifi_entity is string
+                         and notify_target.startswith('notify.')
                          and ((wifi_entity.startswith('input_boolean.') and is_state(wifi_entity, 'on'))
                               or (wifi_entity.startswith('device_tracker.') and is_state(wifi_entity, 'home'))) }}
                 then:
-                  - action: "{{ notify_action }}"
-                    continue_on_error: true
-                    data:
-                      message: TTS
-                      data:
-                        tts_text: "{{ prompt }}"
-                        priority: high
-                        ttl: 0
+                  - if:
+                      - condition: template
+                        value_template: "{{ notify_target.startswith('notify.mobile_app_') }}"
+                    then:
+                      - action: "{{ notify_target }}"
+                        continue_on_error: true
+                        data:
+                          message: "{{ prompt }}"
+                          data:
+                            priority: high
+                            ttl: 0
+                      - action: "{{ notify_target }}"
+                        continue_on_error: true
+                        data:
+                          message: TTS
+                          data:
+                            tts_text: "{{ prompt }}"
+                            priority: high
+                            ttl: 0
+                    else:
+                      - action: notify.send_message
+                        continue_on_error: true
+                        target:
+                          entity_id: "{{ notify_target }}"
+                        data:
+                          message: "{{ prompt }}"
         # Wake as soon as the contact changes, otherwise retry in one minute.
         - wait_template: "{{ not is_state(window_sensor, pending_window_state) }}"
           timeout:
