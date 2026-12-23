@@ -4,7 +4,8 @@ blueprint:
     Discover ZHA, Zigbee2MQTT, and Matter devices every five minutes.
     List a device once all of its entities with a current state, excluding
     update entities, have been unavailable for the configured duration.
-    The Home Assistant notification clears when the list is empty.
+    The Home Assistant notification shows each device's area and clears when
+    the list is empty.
 
     Enable per-device availability in Zigbee2MQTT to detect individual outages.
     The duration is based on Home Assistant state timestamps and can reset
@@ -65,8 +66,9 @@ variables:
         {%- if minutes >= unavailable_minutes -%}
           {%- set name = device_attr(device, 'name_by_user')
               or device_attr(device, 'name') or members[0].name -%}
+          {%- set area = area_name(device) or 'No area assigned' -%}
           {%- set report.lines = report.lines
-              + ['- ' ~ name ~ ' (' ~ minutes ~ ' min)'] -%}
+              + ['- ' ~ name ~ ' — ' ~ area ~ ' (' ~ minutes ~ ' min)'] -%}
         {%- endif -%}
       {%- endif -%}
     {%- endfor -%}
