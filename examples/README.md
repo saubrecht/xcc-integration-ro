@@ -24,8 +24,9 @@
    audible. The blueprint uses [Companion App text-to-speech notifications](https://companion.home-assistant.io/docs/notifications/notifications-basic/#text-to-speech-notifications).
 
 With the defaults, humidity must stay above 60% for 20 minutes with the
-window closed. The closing reminder starts once the window is open and
-humidity is below 50%. Each active reminder repeats once a minute until
+window closed. If humidity is already below 50% when the window opens, the
+closing reminder starts immediately. Otherwise it starts when humidity falls
+below 50% with the window open. Each active reminder repeats once a minute until
 the requested window change. Each send requires an outdoor temperature
 below 18 °C and that phone's Wi-Fi presence. Restarting Home Assistant or
 reloading automations restarts any pending humidity interval.

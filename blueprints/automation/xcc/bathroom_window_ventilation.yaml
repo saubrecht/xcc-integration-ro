@@ -80,14 +80,21 @@ blueprint:
       selector:
         object:
 
-mode: single
-max_exceeded: silent
+mode: restart
 
 triggers:
+  - alias: Window opened
+    trigger: state
+    entity_id: !input bathroom_window
+    to: "on"
+    id: window_opened
+  - alias: Window closed
+    trigger: state
+    entity_id: !input bathroom_window
+    to: "off"
+    id: window_closed
   - trigger: state
-    entity_id:
-      - !input bathroom_humidity
-      - !input bathroom_window
+    entity_id: !input bathroom_humidity
     to: null
   # Pick up conditions already true at reload or when a previous run ends.
   - trigger: time_pattern
@@ -102,9 +109,20 @@ variables:
   phones: !input phones
 
 conditions:
-  - condition: or
+  - alias: Window changed or no reminder is running
+    condition: or
     conditions:
-      - condition: and
+      - condition: trigger
+        id:
+          - window_opened
+          - window_closed
+      - condition: template
+        value_template: "{{ this is none or this.attributes.get('current', 0) == 0 }}"
+  - alias: Window and humidity match a reminder
+    condition: or
+    conditions:
+      - alias: Window closed and humidity above the opening threshold
+        condition: and
         conditions:
           - condition: state
             entity_id: !input bathroom_window
@@ -112,7 +130,8 @@ conditions:
           - condition: numeric_state
             entity_id: !input bathroom_humidity
             above: !input open_humidity
-      - condition: and
+      - alias: Window open and humidity below the closing threshold
+        condition: and
         conditions:
           - condition: state
             entity_id: !input bathroom_window
