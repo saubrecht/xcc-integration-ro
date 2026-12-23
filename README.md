@@ -29,6 +29,17 @@ Inspired by work in https://github.com/Pdobry/xcc-graph.
    - Search for "XCC Heat Pump Controller"
    - Enter your XCC controller details
 
+## Zigbee and Matter availability blueprint
+
+The [Report unavailable Zigbee and Matter devices blueprint](blueprints/automation/xcc/unavailable_zigbee_matter_devices.yaml) works independently of the XCC integration and requires Home Assistant 2024.10 or later.
+
+1. Copy the YAML file into your Home Assistant configuration directory at `blueprints/automation/xcc/unavailable_zigbee_matter_devices.yaml`.
+2. Open **Settings → Automations & scenes → Blueprints**. If the blueprint is missing, reload automations and reopen the page.
+3. Select **Report unavailable Zigbee and Matter devices**, create an automation from it, and save it. **Minimum time unavailable** defaults to 30 minutes.
+4. If you use Zigbee2MQTT, enable [Device Availability](https://www.zigbee2mqtt.io/information/availability.html) so Home Assistant can detect individual device outages.
+
+The automation discovers ZHA, Zigbee2MQTT, and Matter devices every five minutes. It lists a device once all of its entities with a current state, excluding firmware update entities, have stayed `unavailable` for the configured duration. It clears the notification when the list is empty. Home Assistant can reset the elapsed time on restart.
+
 ## 🔧 Development & Testing
 
 ### Development Setup

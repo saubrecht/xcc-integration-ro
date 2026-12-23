@@ -1,0 +1,88 @@
+blueprint:
+  name: Report unavailable Zigbee and Matter devices
+  description: >-
+    Discover ZHA, Zigbee2MQTT, and Matter devices every five minutes.
+    List a device once all of its entities with a current state, excluding
+    update entities, have been unavailable for the configured duration.
+    The Home Assistant notification clears when the list is empty.
+
+    Enable per-device availability in Zigbee2MQTT to detect individual outages.
+    The duration is based on Home Assistant state timestamps and can reset
+    when Home Assistant restarts.
+  domain: automation
+  homeassistant:
+    min_version: 2024.10.0
+  input:
+    unavailable_minutes:
+      name: Minimum time unavailable
+      default: 30
+      selector:
+        number:
+          min: 1
+          max: 1440
+          step: 1
+          mode: box
+          unit_of_measurement: min
+
+mode: single
+
+triggers:
+  - trigger: time_pattern
+    minutes: "/5"
+
+variables:
+  unavailable_minutes: !input unavailable_minutes
+  notification_id: "unavailable_zigbee_matter_{{ this.object_id }}"
+  unavailable_report: >-
+    {%- set monitored = namespace(ids=integration_entities('zha')
+        + integration_entities('matter')) -%}
+    {%- for entity_id in integration_entities('mqtt') -%}
+      {%- set device = device_id(entity_id) -%}
+      {%- if device -%}
+        {%- set identifiers = device_attr(device, 'identifiers') or [] -%}
+        {%- for domain, identifier in identifiers
+            if domain == 'mqtt' and identifier.startswith('zigbee2mqtt_0x') -%}
+          {%- set monitored.ids = monitored.ids + [entity_id] -%}
+        {%- endfor -%}
+      {%- endif -%}
+    {%- endfor -%}
+
+    {%- set entities = expand(monitored.ids)
+        | rejectattr('domain', 'eq', 'update') | list -%}
+    {%- set entity_ids = entities | map(attribute='entity_id') | list -%}
+    {%- set devices = entity_ids | map('device_id')
+        | reject('none') | unique | list -%}
+    {%- set checked_at = now() -%}
+    {%- set report = namespace(lines=[]) -%}
+    {%- for device in devices -%}
+      {%- set members = expand(device_entities(device)
+          | select('in', entity_ids) | list) -%}
+      {%- set unavailable = members
+          | selectattr('state', 'eq', 'unavailable') | list -%}
+      {%- if members and unavailable | count == members | count -%}
+        {%- set offline_since = unavailable | map(attribute='last_changed') | max -%}
+        {%- set minutes = ((checked_at - offline_since).total_seconds() // 60) | int -%}
+        {%- if minutes >= unavailable_minutes -%}
+          {%- set name = device_attr(device, 'name_by_user')
+              or device_attr(device, 'name') or members[0].name -%}
+          {%- set report.lines = report.lines
+              + ['- ' ~ name ~ ' (' ~ minutes ~ ' min)'] -%}
+        {%- endif -%}
+      {%- endif -%}
+    {%- endfor -%}
+    {{- report.lines | sort | join('\n') -}}
+
+actions:
+  - if:
+      - condition: template
+        value_template: "{{ unavailable_report | trim | length > 0 }}"
+    then:
+      - action: persistent_notification.create
+        data:
+          notification_id: "{{ notification_id }}"
+          title: Zigbee and Matter devices unavailable
+          message: "{{ unavailable_report }}"
+    else:
+      - action: persistent_notification.dismiss
+        data:
+          notification_id: "{{ notification_id }}"
