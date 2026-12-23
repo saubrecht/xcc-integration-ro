@@ -1,5 +1,35 @@
 # Home Assistant examples
 
+## Bathroom window ventilation reminders
+
+1. Copy the [bathroom blueprint](../blueprints/automation/xcc/bathroom_window_ventilation.yaml)
+   to `blueprints/automation/xcc/bathroom_window_ventilation.yaml` in your Home Assistant
+   configuration directory. Open **Settings → Automations & scenes → Blueprints**
+   and create an automation from **Bathroom window ventilation reminders**.
+   Reload automations if the blueprint is missing.
+2. Select your IKEA humidity and window contact entities and an outdoor
+   temperature sensor that reports in Celsius.
+3. Under **Android notification actions and Wi-Fi helpers**, pair each phone's
+   Companion App notification action with its own Wi-Fi presence entity:
+
+   ```yaml
+   notify.mobile_app_pixel: input_boolean.pixel_home_wifi
+   notify.mobile_app_galaxy: device_tracker.deco_galaxy
+   ```
+
+   Use the existing per-phone Wi-Fi toggle if you have one. A Deco tracker
+   reports the phone's connection directly, while a confirmed Wi-Fi toggle
+   follows the arrival and departure delays configured for that helper.
+4. Set the Android text-to-speech language to Czech and keep media volume
+   audible. The blueprint uses [Companion App text-to-speech notifications](https://companion.home-assistant.io/docs/notifications/notifications-basic/#text-to-speech-notifications).
+
+With the defaults, humidity must stay above 60% for 20 minutes with the
+window closed. The closing reminder starts once the window is open and
+humidity is below 50%. Each active reminder repeats once a minute until
+the requested window change. Each send requires an outdoor temperature
+below 18 °C and that phone's Wi-Fi presence. Restarting Home Assistant or
+reloading automations restarts any pending humidity interval.
+
 ## Visitors mode
 
 The [Visitors blueprint](../blueprints/automation/xcc/visitors.yaml) uses a

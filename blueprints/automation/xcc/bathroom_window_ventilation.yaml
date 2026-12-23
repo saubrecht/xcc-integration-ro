@@ -1,0 +1,185 @@
+blueprint:
+  name: Bathroom window ventilation reminders
+  description: >-
+    Use a bathroom humidity sensor and a window contact sensor to give spoken
+    Czech reminders on Android phones. Only phones confirmed on home Wi-Fi
+    receive reminders, and only while it is colder than the outdoor limit.
+  domain: automation
+  homeassistant:
+    min_version: 2024.10.0
+  input:
+    bathroom_humidity:
+      name: Bathroom humidity sensor
+      selector:
+        entity:
+          filter:
+            - domain: sensor
+              device_class: humidity
+    bathroom_window:
+      name: Bathroom window contact sensor
+      description: Choose the binary sensor that is on when the window is open.
+      selector:
+        entity:
+          filter:
+            - domain: binary_sensor
+    outdoor_temperature:
+      name: Outdoor temperature sensor
+      description: Choose a temperature sensor that reports in degrees Celsius.
+      selector:
+        entity:
+          filter:
+            - domain: sensor
+              device_class: temperature
+    outdoor_limit:
+      name: Outdoor temperature limit
+      default: 18
+      selector:
+        number:
+          min: -40
+          max: 50
+          step: 0.1
+          unit_of_measurement: "°C"
+          mode: box
+    open_humidity:
+      name: Humidity threshold for opening
+      default: 60
+      selector:
+        number:
+          min: 0
+          max: 100
+          step: 1
+          unit_of_measurement: "%"
+          mode: box
+    humidity_minutes:
+      name: Time above the opening threshold
+      default: 20
+      selector:
+        number:
+          min: 1
+          max: 1440
+          step: 1
+          unit_of_measurement: min
+          mode: box
+    close_humidity:
+      name: Humidity threshold for closing
+      default: 50
+      selector:
+        number:
+          min: 0
+          max: 100
+          step: 1
+          unit_of_measurement: "%"
+          mode: box
+    phones:
+      name: Android notification actions and Wi-Fi helpers
+      description: >-
+        Enter a YAML mapping with one notify.mobile_app_* action per phone
+        and that phone's input_boolean Wi-Fi helper as its value.
+        For example, notify.mobile_app_pixel: input_boolean.pixel_home_wifi.
+        An individual Deco device_tracker entity is also accepted.
+      selector:
+        object:
+
+mode: single
+max_exceeded: silent
+
+triggers:
+  - trigger: state
+    entity_id:
+      - !input bathroom_humidity
+      - !input bathroom_window
+    to: null
+  # Pick up conditions already true at reload or when a previous run ends.
+  - trigger: time_pattern
+    minutes: "/1"
+
+variables:
+  humidity_sensor: !input bathroom_humidity
+  window_sensor: !input bathroom_window
+  open_threshold: !input open_humidity
+  outdoor_sensor: !input outdoor_temperature
+  temperature_limit: !input outdoor_limit
+  phones: !input phones
+
+conditions:
+  - condition: or
+    conditions:
+      - condition: and
+        conditions:
+          - condition: state
+            entity_id: !input bathroom_window
+            state: "off"
+          - condition: numeric_state
+            entity_id: !input bathroom_humidity
+            above: !input open_humidity
+      - condition: and
+        conditions:
+          - condition: state
+            entity_id: !input bathroom_window
+            state: "on"
+          - condition: numeric_state
+            entity_id: !input bathroom_humidity
+            below: !input close_humidity
+
+actions:
+  - variables:
+      pending_window_state: "{{ states(window_sensor) }}"
+      prompt: >-
+        {{ 'Prosím otevřte okno v koupelně' if pending_window_state == 'off'
+           else 'Prosím zavřete okno v koupelně' }}
+  - if:
+      - condition: template
+        value_template: "{{ pending_window_state == 'off' }}"
+    then:
+      # End qualification immediately if humidity drops or the window opens.
+      - wait_template: >-
+          {% set humidity = states(humidity_sensor) | float(none) %}
+          {{ humidity is none or not (humidity > open_threshold)
+             or not is_state(window_sensor, 'off') }}
+        timeout:
+          minutes: !input humidity_minutes
+      - condition: template
+        value_template: "{{ not wait.completed }}"
+      - condition: numeric_state
+        entity_id: !input bathroom_humidity
+        above: !input open_humidity
+
+  - repeat:
+      while:
+        - condition: template
+          value_template: "{{ is_state(window_sensor, pending_window_state) }}"
+      sequence:
+        - repeat:
+            for_each: "{{ phones.items() | map('list') | list if phones is mapping else [] }}"
+            sequence:
+              - variables:
+                  notify_action: "{{ repeat.item[0] }}"
+                  wifi_entity: "{{ repeat.item[1] }}"
+              - if:
+                  - condition: template
+                    value_template: >-
+                      {% set temperature = states(outdoor_sensor) | float(none) %}
+                      {{ temperature is not none and temperature < temperature_limit
+                         and is_state(window_sensor, pending_window_state)
+                         and notify_action is string and wifi_entity is string
+                         and notify_action.startswith('notify.mobile_app_')
+                         and ((wifi_entity.startswith('input_boolean.') and is_state(wifi_entity, 'on'))
+                              or (wifi_entity.startswith('device_tracker.') and is_state(wifi_entity, 'home'))) }}
+                then:
+                  - action: "{{ notify_action }}"
+                    continue_on_error: true
+                    data:
+                      message: TTS
+                      data:
+                        tts_text: "{{ prompt }}"
+                        priority: high
+                        ttl: 0
+        # Wake as soon as the contact changes, otherwise retry in one minute.
+        - wait_template: "{{ not is_state(window_sensor, pending_window_state) }}"
+          timeout:
+            minutes: 1
+        - if:
+            - condition: template
+              value_template: "{{ wait.completed }}"
+          then:
+            - stop: The window contact state changed.
