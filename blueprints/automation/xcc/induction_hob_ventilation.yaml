@@ -144,6 +144,9 @@ actions:
                                 - condition: template
                                   value_template: "{{ current_motor_level == 0 }}"
                               sequence:
+                                - if: "{{ trigger.from_state.state == '0' and new_level == 1 }}"
+                                  then:
+                                    - delay: "00:00:01"
                                 - action: !input motor_toggle_script
                           default:
                             - action: !input increase_power_script
@@ -166,6 +169,9 @@ actions:
                           sequence:
                             - action: !input decrease_power_script
                       default:
+                        - if: "{{ trigger.from_state.state == '1' and new_level == 0 }}"
+                          then:
+                            - delay: "00:00:01"
                         - action: !input motor_toggle_script
                     - action: input_select.select_option
                       target:
